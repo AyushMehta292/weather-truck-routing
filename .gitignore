@@ -1,14 +1,21 @@
 __pycache__/
 *.py[cod]
+*.so
 .env
 .venv/
 venv/
+*.egg-info/
+dist/
+build/
 .pytest_cache/
+.coverage
+htmlcov/
 db.sqlite3
 *.log
 .DS_Store
 node_modules/
 frontend/dist/
+frontend/node_modules/
 
 
 
