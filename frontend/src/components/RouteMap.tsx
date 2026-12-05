@@ -1,4 +1,4 @@
-import { useEffect, useRef, useMemo, useState, useCallback } from 'react';
+import { useEffect, useRef, useMemo, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, Point } from 'geojson';
@@ -40,10 +40,6 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
-  const handlersRef = useRef<{
-    mouseEnter: ((e: maplibregl.MapMouseEvent) => void) | null;
-    mouseLeave: (() => void) | null;
-  }>({ mouseEnter: null, mouseLeave: null });
   const [mapLoaded, setMapLoaded] = useState(false);
 
   const routeFeatures = useMemo(() => {
@@ -70,8 +66,12 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
     if (!route) return null;
 
     return route.checkpoints.map((cp, i) => {
-      const riskLevel = route.heatmap_grid?.[i]?.[hourOffset] ?? cp.risk.overall_risk;
-      const riskName = RISK_NAMES[riskLevel] || 'Low';
+      const rawRisk = route.heatmap_grid?.[i]?.[hourOffset];
+      const riskLevel = rawRisk ?? cp.risk.overall_risk;
+      const riskName = rawRisk === null ? 'NoData' : (RISK_NAMES[riskLevel] || 'Low');
+      const shiftedRiskName = rawRisk !== null && rawRisk !== undefined
+        ? (RISK_NAMES[rawRisk] || 'Low')
+        : null;
       
       return {
         type: 'Feature' as const,
@@ -84,7 +84,10 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
           wind: cp.weather.wind_mph,
           rain: cp.weather.rain_in_hr,
           snow: cp.weather.snow_in_hr,
-          riskFactor: hourOffset === 0 ? getRiskFactor(cp) : `Risk at +${hourOffset}h`,
+          hourOffset,
+          riskFactor: hourOffset === 0
+            ? getRiskFactor(cp)
+            : (shiftedRiskName ? `Risk at +${hourOffset}h: ${shiftedRiskName}` : 'No forecast data'),
         },
         geometry: {
           type: 'Point' as const,
@@ -116,41 +119,12 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
     }).filter(f => f.properties.riskLevel !== null);
   }, [data, hourOffset]);
 
-  const handleMouseEnter = useCallback((e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-    const map = mapRef.current;
+  useEffect(() => {
     const popup = popupRef.current;
-    if (!map || !popup || !e.features || !e.features[0]) return;
-
-    map.getCanvas().style.cursor = 'pointer';
-    
-    const f = e.features[0];
-    const geom = f.geometry as Point;
-    const coords: [number, number] = [geom.coordinates[0], geom.coordinates[1]];
-    const props = f.properties!;
-
-    const html = `
-      <div class="checkpoint-popup">
-        <div class="popup-header" style="color: ${RISK_COLORS[props.riskName]}">${props.riskName}</div>
-        <div><strong>ETA:</strong> ${formatLocalTime(props.eta)}</div>
-        <div><strong>Mile:</strong> ${Number(props.distance).toFixed(1)}</div>
-        <div><strong>Wind:</strong> ${Number(props.wind).toFixed(1)} mph</div>
-        <div><strong>Rain:</strong> ${Number(props.rain).toFixed(2)} in/hr</div>
-        <div><strong>Snow:</strong> ${Number(props.snow).toFixed(2)} in/hr</div>
-        <div class="popup-factor">${props.riskFactor}</div>
-      </div>
-    `;
-
-    popup.setLngLat(coords).setHTML(html).addTo(map);
-  }, []);
-
-  const handleMouseLeave = useCallback(() => {
-    const map = mapRef.current;
-    const popup = popupRef.current;
-    if (!map || !popup) return;
-    
-    map.getCanvas().style.cursor = '';
-    popup.remove();
-  }, []);
+    if (popup) {
+      popup.remove();
+    }
+  }, [selectedRoute, hourOffset]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -175,9 +149,61 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
 
-    popupRef.current = new maplibregl.Popup({
+    const popup = new maplibregl.Popup({
       closeButton: false,
       closeOnClick: false,
+    });
+    popupRef.current = popup;
+
+    map.on('mouseenter', 'checkpoints', (e) => {
+      if (!e.features || !e.features[0]) return;
+      map.getCanvas().style.cursor = 'pointer';
+      
+      const f = e.features[0];
+      const geom = f.geometry as Point;
+      const coords: [number, number] = [geom.coordinates[0], geom.coordinates[1]];
+      const props = f.properties!;
+      const offset = Number(props.hourOffset) || 0;
+
+      let html: string;
+      if (props.riskName === 'NoData') {
+        html = `
+          <div class="checkpoint-popup">
+            <div class="popup-header" style="color: #9ca3af">No Data</div>
+            <div><strong>ETA:</strong> ${formatLocalTime(props.eta)}</div>
+            <div><strong>Mile:</strong> ${Number(props.distance).toFixed(1)}</div>
+            <div class="popup-factor">No forecast available for +${offset}h</div>
+          </div>
+        `;
+      } else if (offset > 0) {
+        html = `
+          <div class="checkpoint-popup">
+            <div class="popup-header" style="color: ${RISK_COLORS[props.riskName] || '#888'}">${props.riskName}</div>
+            <div><strong>ETA:</strong> ${formatLocalTime(props.eta)}</div>
+            <div><strong>Mile:</strong> ${Number(props.distance).toFixed(1)}</div>
+            <div class="popup-factor">${props.riskFactor}</div>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="checkpoint-popup">
+            <div class="popup-header" style="color: ${RISK_COLORS[props.riskName] || '#888'}">${props.riskName}</div>
+            <div><strong>ETA:</strong> ${formatLocalTime(props.eta)}</div>
+            <div><strong>Mile:</strong> ${Number(props.distance).toFixed(1)}</div>
+            <div><strong>Wind:</strong> ${Number(props.wind).toFixed(1)} mph</div>
+            <div><strong>Rain:</strong> ${Number(props.rain).toFixed(2)} in/hr</div>
+            <div><strong>Snow:</strong> ${Number(props.snow).toFixed(2)} in/hr</div>
+            <div class="popup-factor">${props.riskFactor}</div>
+          </div>
+        `;
+      }
+
+      popup.setLngLat(coords).setHTML(html).addTo(map);
+    });
+
+    map.on('mouseleave', 'checkpoints', () => {
+      map.getCanvas().style.cursor = '';
+      popup.remove();
     });
 
     map.on('load', () => {
@@ -312,9 +338,9 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
       type: 'circle',
       source: 'corridor',
       paint: {
-        'circle-radius': 20,
-        'circle-blur': 1,
-        'circle-opacity': 0.4,
+        'circle-radius': 25,
+        'circle-blur': 0.8,
+        'circle-opacity': 0.6,
         'circle-color': [
           'match',
           ['get', 'riskName'],
@@ -367,27 +393,14 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
           'High', RISK_COLORS.High,
           'Severe', RISK_COLORS.Severe,
           'NoTravel', RISK_COLORS.NoTravel,
+          'NoData', '#9ca3af',
           '#888',
         ],
         'circle-stroke-width': 2,
         'circle-stroke-color': '#fff',
       },
     });
-
-    map.on('mouseenter', 'checkpoints', handleMouseEnter);
-    map.on('mouseleave', 'checkpoints', handleMouseLeave);
-
-    handlersRef.current = { mouseEnter: handleMouseEnter, mouseLeave: handleMouseLeave };
-
-    return () => {
-      if (handlersRef.current.mouseEnter) {
-        map.off('mouseenter', 'checkpoints', handlersRef.current.mouseEnter);
-      }
-      if (handlersRef.current.mouseLeave) {
-        map.off('mouseleave', 'checkpoints', handlersRef.current.mouseLeave);
-      }
-    };
-  }, [mapLoaded, checkpointFeatures, handleMouseEnter, handleMouseLeave]);
+  }, [mapLoaded, checkpointFeatures]);
 
   useEffect(() => {
     const map = mapRef.current;

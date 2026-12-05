@@ -6,7 +6,7 @@ import './RouteSummaryCard.css';
 
 interface Props {
   summary: RouteSummary;
-  heatmapGrid?: number[][];
+  heatmapGrid?: (number | null)[][];
   hourOffset: number;
   isRecommended: boolean;
   isSelected: boolean;
@@ -23,36 +23,44 @@ export default function RouteSummaryCard({
   isSelected,
   onClick,
 }: Props) {
-  // compute shifted risk stats when hourOffset > 0
   const shiftedStats = useMemo(() => {
     if (hourOffset === 0 || !heatmapGrid) return null;
     
     const milesByRisk: Record<string, number> = {};
     RISK_ORDER.forEach((r) => (milesByRisk[r] = 0));
+    let noDataMiles = 0;
     
     let worstRisk = 0;
+    let hasValidData = false;
     const totalCheckpoints = heatmapGrid.length;
     const milesPerCheckpoint = summary.distance_miles / Math.max(1, totalCheckpoints - 1);
     
     for (let i = 0; i < heatmapGrid.length; i++) {
-      const riskLevel = heatmapGrid[i][hourOffset] ?? 0;
-      const riskName = RISK_NAMES[riskLevel];
-      if (riskLevel > worstRisk) worstRisk = riskLevel;
+      const riskLevel = heatmapGrid[i][hourOffset];
       
-      // attribute miles (simplified: each checkpoint gets roughly equal share)
       let segmentMiles = milesPerCheckpoint;
       if (i === 0 || i === totalCheckpoints - 1) segmentMiles /= 2;
-      milesByRisk[riskName] = (milesByRisk[riskName] || 0) + segmentMiles;
+      
+      if (riskLevel === null || riskLevel === undefined) {
+        noDataMiles += segmentMiles;
+      } else {
+        hasValidData = true;
+        const riskName = RISK_NAMES[riskLevel];
+        if (riskLevel > worstRisk) worstRisk = riskLevel;
+        milesByRisk[riskName] = (milesByRisk[riskName] || 0) + segmentMiles;
+      }
     }
     
     return {
       milesByRisk,
-      worstRisk: RISK_NAMES[worstRisk],
+      noDataMiles,
+      worstRisk: hasValidData ? RISK_NAMES[worstRisk] : 'Unknown',
     };
   }, [heatmapGrid, hourOffset, summary.distance_miles]);
 
   const displayStats = shiftedStats || {
     milesByRisk: summary.miles_by_risk,
+    noDataMiles: 0,
     worstRisk: summary.worst_risk,
   };
 
@@ -82,7 +90,10 @@ export default function RouteSummaryCard({
           <span className="stat-label">duration</span>
         </div>
         <div className="stat">
-          <span className="stat-value" style={{ color: RISK_COLORS[displayStats.worstRisk] }}>
+          <span
+            className="stat-value"
+            style={{ color: displayStats.worstRisk === 'Unknown' ? '#9ca3af' : RISK_COLORS[displayStats.worstRisk] }}
+          >
             {displayStats.worstRisk}
           </span>
           <span className="stat-label">worst</span>
@@ -99,6 +110,11 @@ export default function RouteSummaryCard({
               {level}: {miles.toFixed(0)} mi
             </span>
           ))}
+        {displayStats.noDataMiles > 0 && (
+          <span className="risk-item" style={{ color: '#9ca3af' }}>
+            No data: {displayStats.noDataMiles.toFixed(0)} mi
+          </span>
+        )}
       </div>
     </div>
   );
