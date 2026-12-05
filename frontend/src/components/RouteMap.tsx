@@ -122,9 +122,15 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
       setMapLoaded(true);
     });
 
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+    });
+    resizeObserver.observe(containerRef.current);
+
     mapRef.current = map;
 
     return () => {
+      resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
     };

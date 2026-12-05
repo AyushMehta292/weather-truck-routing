@@ -36,13 +36,14 @@ export function getRoundedDeparture(): string {
 }
 
 export function toISOWithOffset(localDatetime: string): string {
+  const [datePart, timePart] = localDatetime.split('T');
   const d = new Date(localDatetime);
   const offset = -d.getTimezoneOffset();
   const sign = offset >= 0 ? '+' : '-';
   const absOffset = Math.abs(offset);
   const hours = Math.floor(absOffset / 60).toString().padStart(2, '0');
   const mins = (absOffset % 60).toString().padStart(2, '0');
-  return d.toISOString().slice(0, 19) + sign + hours + ':' + mins;
+  return `${datePart}T${timePart}:00${sign}${hours}:${mins}`;
 }
 
 export const RISK_COLORS: Record<string, string> = {

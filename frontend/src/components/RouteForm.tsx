@@ -13,7 +13,7 @@ export default function RouteForm({ onSubmit, loading }: Props) {
   const [destination, setDestination] = useState('');
   const [departure, setDeparture] = useState(getRoundedDeparture);
   const [loadLb, setLoadLb] = useState(25000);
-  const [interval, setInterval] = useState<10 | 25 | 50>(25);
+  const [checkpointInterval, setCheckpointInterval] = useState<10 | 25 | 50>(25);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -22,7 +22,7 @@ export default function RouteForm({ onSubmit, loading }: Props) {
       destination,
       departure,
       load_lb: loadLb,
-      checkpoint_interval_miles: interval,
+      checkpoint_interval_miles: checkpointInterval,
     });
   };
 
@@ -73,7 +73,7 @@ export default function RouteForm({ onSubmit, loading }: Props) {
             onChange={(e) => setLoadLb(Number(e.target.value))}
             min={0}
             max={80000}
-            step={1000}
+            step={1}
           />
         </div>
 
@@ -81,8 +81,8 @@ export default function RouteForm({ onSubmit, loading }: Props) {
           <label htmlFor="interval">Checkpoint interval</label>
           <select
             id="interval"
-            value={interval}
-            onChange={(e) => setInterval(Number(e.target.value) as 10 | 25 | 50)}
+            value={checkpointInterval}
+            onChange={(e) => setCheckpointInterval(Number(e.target.value) as 10 | 25 | 50)}
           >
             <option value={10}>10 miles</option>
             <option value={25}>25 miles</option>

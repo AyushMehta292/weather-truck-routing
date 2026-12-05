@@ -28,3 +28,9 @@
   color: #666;
   font-size: 12px;
 }
+
+@media (max-width: 768px) {
+  .route-map {
+    min-height: 50vh;
+  }
+}
