@@ -1,0 +1,95 @@
+.route-card {
+  padding: 12px;
+  background: white;
+  border: 2px solid #e5e7eb;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.route-card:hover {
+  border-color: #3b82f6;
+}
+
+.route-card.selected {
+  border-color: #3b82f6;
+  background: #f0f7ff;
+}
+
+.route-card.recommended {
+  border-color: #22c55e;
+}
+
+.route-card.recommended.selected {
+  background: #f0fdf4;
+}
+
+.route-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.route-label {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.detour-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+  background: #e5e7eb;
+  border-radius: 4px;
+  margin-left: 4px;
+  font-weight: 400;
+}
+
+.rec-badge {
+  font-size: 11px;
+  padding: 2px 6px;
+  background: #22c55e;
+  color: white;
+  border-radius: 4px;
+}
+
+.no-travel-badge {
+  font-size: 11px;
+  padding: 2px 6px;
+  background: #7c3aed;
+  color: white;
+  border-radius: 4px;
+}
+
+.route-stats {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-value {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.stat-label {
+  font-size: 11px;
+  color: #666;
+}
+
+.risk-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.risk-item {
+  font-weight: 500;
+}

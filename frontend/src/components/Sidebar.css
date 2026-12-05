@@ -1,0 +1,96 @@
+.sidebar {
+  width: 360px;
+  min-width: 360px;
+  height: 100%;
+  background: white;
+  border-right: 1px solid #e5e7eb;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-section {
+  padding: 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.sidebar-section h2 {
+  font-size: 18px;
+  margin-bottom: 16px;
+}
+
+.sidebar-section h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  color: #666;
+}
+
+.error-box {
+  margin: 12px 16px;
+  padding: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  color: #dc2626;
+  font-size: 13px;
+}
+
+.info-box {
+  margin: 12px 16px;
+  padding: 12px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 6px;
+  color: #0369a1;
+  font-size: 13px;
+}
+
+.warning-box {
+  margin: 12px 16px;
+  padding: 12px;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  border-radius: 6px;
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.routes-section {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.route-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recommendation-reasons {
+  margin-top: 16px;
+  padding: 12px;
+  background: #f9fafb;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.recommendation-reasons strong {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.recommendation-reasons ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.recommendation-reasons li {
+  margin: 4px 0;
+  color: #555;
+}
+
+.heatmap-section {
+  background: #f9fafb;
+}
