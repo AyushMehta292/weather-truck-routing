@@ -13,6 +13,11 @@ export async function fetchRoutes(data: FormData): Promise<ApiResponse> {
     }),
   });
 
+  const contentType = resp.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(`Server error (${resp.status})`);
+  }
+
   const json = await resp.json();
 
   if (!resp.ok) {

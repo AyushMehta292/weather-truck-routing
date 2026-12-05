@@ -4,9 +4,10 @@ from datetime import datetime, timedelta, timezone
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
+from requests.exceptions import RequestException
 
 from .geocoding import geocode
-from .routing import get_routes
+from .routing import get_routes, NoRouteError
 from .checkpoints import sample_checkpoints
 from .weather import fetch_weather_for_checkpoints, build_checkpoint_heatmap_grid, build_corridor_heatmap
 from .risk import classify_checkpoint_risk
@@ -60,50 +61,62 @@ def calculate_routes(request):
             "error": "Departure more than 48 hours in the future - weather forecast not available"
         }, status=400)
     
-    origin_coords = geocode(origin_text)
-    dest_coords = geocode(dest_text)
+    try:
+        origin_coords = geocode(origin_text)
+        dest_coords = geocode(dest_text)
+    except RequestException:
+        return JsonResponse({"error": "Geocoding service unavailable"}, status=502)
     
     if not origin_coords:
         return JsonResponse({"error": f"Could not geocode origin: {origin_text}"}, status=400)
     if not dest_coords:
         return JsonResponse({"error": f"Could not geocode destination: {dest_text}"}, status=400)
     
-    routes, alternatives_info = get_routes(origin_coords, dest_coords)
+    try:
+        routes, alternatives_info = get_routes(origin_coords, dest_coords)
+    except NoRouteError as e:
+        return JsonResponse({"error": str(e)}, status=422)
+    except RequestException:
+        return JsonResponse({"error": "Routing service unavailable"}, status=502)
+    
     if not routes:
         return JsonResponse({"error": "No routes found"}, status=400)
     
-    route_results = []
-    
-    for route in routes:
-        checkpoints = sample_checkpoints(route, interval, departure_utc)
-        checkpoints, raw_weather = fetch_weather_for_checkpoints(checkpoints, departure_utc)
+    try:
+        route_results = []
         
-        for cp in checkpoints:
-            weather = cp.get("weather", {})
-            if weather.get("wind_mph") is None:
-                weather = {"wind_mph": 0, "rain_in_hr": 0, "snow_in_hr": 0}
-                cp["weather"] = weather
-            cp["risk"] = classify_checkpoint_risk(weather, load_lb)
-            if isinstance(cp["eta"], datetime):
-                cp["eta"] = cp["eta"].replace(microsecond=0).isoformat()
+        for route in routes:
+            checkpoints = sample_checkpoints(route, interval, departure_utc)
+            checkpoints, raw_weather = fetch_weather_for_checkpoints(checkpoints, departure_utc)
+            
+            for cp in checkpoints:
+                weather = cp.get("weather", {})
+                if weather.get("wind_mph") is None:
+                    weather = {"wind_mph": 0, "rain_in_hr": 0, "snow_in_hr": 0}
+                    cp["weather"] = weather
+                cp["risk"] = classify_checkpoint_risk(weather, load_lb)
+                if isinstance(cp["eta"], datetime):
+                    cp["eta"] = cp["eta"].replace(microsecond=0).isoformat()
+            
+            summary = compute_route_summary(route, checkpoints)
+            heatmap_grid = build_checkpoint_heatmap_grid(checkpoints, raw_weather, departure_utc, load_lb)
+            
+            geometry = [(round(lat, 5), round(lon, 5)) for lat, lon in route["geometry"]]
+            
+            route_results.append({
+                "index": route["index"],
+                "summary": summary,
+                "checkpoints": checkpoints,
+                "geometry": geometry,
+                "heatmap_grid": heatmap_grid
+            })
         
-        summary = compute_route_summary(route, checkpoints)
-        heatmap_grid = build_checkpoint_heatmap_grid(checkpoints, raw_weather, departure_utc, load_lb)
+        summaries = [r["summary"] for r in route_results]
+        recommendation = recommend_route(summaries)
         
-        geometry = [(round(lat, 5), round(lon, 5)) for lat, lon in route["geometry"]]
-        
-        route_results.append({
-            "index": route["index"],
-            "summary": summary,
-            "checkpoints": checkpoints,
-            "geometry": geometry,
-            "heatmap_grid": heatmap_grid
-        })
-    
-    summaries = [r["summary"] for r in route_results]
-    recommendation = recommend_route(summaries)
-    
-    corridor = build_corridor_heatmap(routes, departure_utc, load_lb)
+        corridor = build_corridor_heatmap(routes, departure_utc, load_lb)
+    except RequestException:
+        return JsonResponse({"error": "Weather service unavailable"}, status=502)
     
     return JsonResponse({
         "origin": {"text": origin_text, "coords": origin_coords},

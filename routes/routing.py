@@ -4,12 +4,19 @@ import polyline
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving"
 
 
+class NoRouteError(Exception):
+    """Raised when OSRM cannot find a route between the given points."""
+    pass
+
+
 def get_routes(origin: tuple[float, float], dest: tuple[float, float]) -> tuple[list[dict], dict]:
     """
     Fetch up to 3 route alternatives from OSRM.
     
     Returns (routes, alternatives_info) where alternatives_info explains
     how many real alternatives were returned and why any are fallbacks.
+    
+    Raises NoRouteError if OSRM returns code NoRoute.
     """
     coord_str = f"{origin[1]},{origin[0]};{dest[1]},{dest[0]}"
     
@@ -23,10 +30,16 @@ def get_routes(origin: tuple[float, float], dest: tuple[float, float]) -> tuple[
         },
         timeout=30
     )
-    resp.raise_for_status()
-    data = resp.json()
     
-    if data.get("code") != "Ok":
+    data = resp.json()
+    code = data.get("code")
+    
+    if code == "NoRoute":
+        raise NoRouteError("No driving route found between these locations")
+    
+    resp.raise_for_status()
+    
+    if code != "Ok":
         raise ValueError(f"OSRM error: {data.get('message', 'unknown')}")
     
     routes = []
@@ -42,8 +55,6 @@ def get_routes(origin: tuple[float, float], dest: tuple[float, float]) -> tuple[
         "fallback_reason": None
     }
     
-    # OSRM's public server sometimes returns only 1-2 alternatives.
-    # If we got fewer than 3, generate via-point detours to offer more options.
     if osrm_count < 3 and routes:
         detours = _generate_detours(origin, dest, osrm_count)
         for detour in detours:
@@ -107,7 +118,6 @@ def _generate_detours(origin: tuple, dest: tuple, existing_count: int) -> list[d
     mid_lat = (origin[0] + dest[0]) / 2
     mid_lon = (origin[1] + dest[1]) / 2
     
-    # offset about 0.3 degrees (~20 miles) north or south
     offsets = [(0.3, 0), (-0.3, 0)]
     
     for i, (lat_off, lon_off) in enumerate(offsets):
