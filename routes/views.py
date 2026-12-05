@@ -8,7 +8,7 @@ from django.views.decorators.csrf import csrf_exempt
 from .geocoding import geocode
 from .routing import get_routes
 from .checkpoints import sample_checkpoints
-from .weather import fetch_weather_for_checkpoints, fetch_corridor_weather
+from .weather import fetch_weather_for_checkpoints, fetch_corridor_weather, build_checkpoint_heatmap_grid
 from .risk import classify_checkpoint_risk
 from .recommendation import compute_route_summary, recommend_route
 
@@ -85,7 +85,7 @@ def calculate_routes(request):
     
     for route in routes:
         checkpoints = sample_checkpoints(route, interval, departure)
-        checkpoints = fetch_weather_for_checkpoints(checkpoints)
+        checkpoints, raw_weather = fetch_weather_for_checkpoints(checkpoints, departure)
         
         for cp in checkpoints:
             cp["risk"] = classify_checkpoint_risk(cp.get("weather", {}), load_lb)
@@ -93,11 +93,15 @@ def calculate_routes(request):
         
         summary = compute_route_summary(route, checkpoints, load_lb)
         
+        # build 48-hour risk grid for heatmap slider
+        heatmap_grid = build_checkpoint_heatmap_grid(checkpoints, raw_weather, departure, load_lb)
+        
         route_results.append({
             "index": route["index"],
             "summary": summary,
             "checkpoints": checkpoints,
-            "geometry": route["geometry"]
+            "geometry": route["geometry"],
+            "heatmap_grid": heatmap_grid
         })
     
     # get recommendation
