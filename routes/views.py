@@ -8,7 +8,7 @@ from django.views.decorators.csrf import csrf_exempt
 from .geocoding import geocode
 from .routing import get_routes
 from .checkpoints import sample_checkpoints
-from .weather import fetch_weather_for_checkpoints, fetch_corridor_weather, build_checkpoint_heatmap_grid
+from .weather import fetch_weather_for_checkpoints, build_checkpoint_heatmap_grid, build_corridor_heatmap
 from .risk import classify_checkpoint_risk
 from .recommendation import compute_route_summary, recommend_route
 
@@ -16,18 +16,6 @@ from .recommendation import compute_route_summary, recommend_route
 @csrf_exempt
 @require_http_methods(["POST"])
 def calculate_routes(request):
-    """
-    Main endpoint for route calculation.
-    
-    POST body:
-    {
-        "origin": "Chicago, IL",
-        "destination": "Denver, CO",
-        "departure": "2024-01-15T08:00:00-06:00",
-        "load_lb": 35000,
-        "checkpoint_interval_miles": 25
-    }
-    """
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
@@ -36,7 +24,7 @@ def calculate_routes(request):
     origin_text = data.get("origin")
     dest_text = data.get("destination")
     departure_str = data.get("departure")
-    load_lb = data.get("load_lb", 0)
+    load_lb_raw = data.get("load_lb", 0)
     interval = data.get("checkpoint_interval_miles", 25)
     
     if not origin_text or not dest_text:
@@ -46,27 +34,32 @@ def calculate_routes(request):
         return JsonResponse({"error": "checkpoint_interval_miles must be 10, 25, or 50"}, status=400)
     
     try:
+        load_lb = float(load_lb_raw)
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "load_lb must be a number"}, status=400)
+    
+    if load_lb < 0 or load_lb > 200000:
+        return JsonResponse({"error": "load_lb must be between 0 and 200000"}, status=400)
+    
+    try:
         departure = datetime.fromisoformat(departure_str)
     except (TypeError, ValueError):
         return JsonResponse({"error": "Invalid departure datetime format"}, status=400)
     
-    # make departure timezone-aware if it isn't
     if departure.tzinfo is None:
         departure = departure.replace(tzinfo=timezone.utc)
     
+    departure_utc = departure.astimezone(timezone.utc)
     now = datetime.now(timezone.utc)
     
-    # reject departures more than 1 hour in the past
-    if departure < now - timedelta(hours=1):
+    if departure_utc < now - timedelta(hours=1):
         return JsonResponse({"error": "Departure time is in the past"}, status=400)
     
-    # reject departures more than 48 hours out (weather forecast limit)
-    if departure > now + timedelta(hours=48):
+    if departure_utc > now + timedelta(hours=48):
         return JsonResponse({
             "error": "Departure more than 48 hours in the future - weather forecast not available"
         }, status=400)
     
-    # geocode locations
     origin_coords = geocode(origin_text)
     dest_coords = geocode(dest_text)
     
@@ -75,52 +68,53 @@ def calculate_routes(request):
     if not dest_coords:
         return JsonResponse({"error": f"Could not geocode destination: {dest_text}"}, status=400)
     
-    # get routes
     routes, alternatives_info = get_routes(origin_coords, dest_coords)
     if not routes:
         return JsonResponse({"error": "No routes found"}, status=400)
     
-    # process each route
     route_results = []
     
     for route in routes:
-        checkpoints = sample_checkpoints(route, interval, departure)
-        checkpoints, raw_weather = fetch_weather_for_checkpoints(checkpoints, departure)
+        checkpoints = sample_checkpoints(route, interval, departure_utc)
+        checkpoints, raw_weather = fetch_weather_for_checkpoints(checkpoints, departure_utc)
         
         for cp in checkpoints:
-            cp["risk"] = classify_checkpoint_risk(cp.get("weather", {}), load_lb)
-            cp["eta"] = cp["eta"].isoformat()
+            weather = cp.get("weather", {})
+            if weather.get("wind_mph") is None:
+                weather = {"wind_mph": 0, "rain_in_hr": 0, "snow_in_hr": 0}
+                cp["weather"] = weather
+            cp["risk"] = classify_checkpoint_risk(weather, load_lb)
+            if isinstance(cp["eta"], datetime):
+                cp["eta"] = cp["eta"].replace(microsecond=0).isoformat()
         
-        summary = compute_route_summary(route, checkpoints, load_lb)
+        summary = compute_route_summary(route, checkpoints)
+        heatmap_grid = build_checkpoint_heatmap_grid(checkpoints, raw_weather, departure_utc, load_lb)
         
-        # build 48-hour risk grid for heatmap slider
-        heatmap_grid = build_checkpoint_heatmap_grid(checkpoints, raw_weather, departure, load_lb)
+        geometry = [(round(lat, 5), round(lon, 5)) for lat, lon in route["geometry"]]
         
         route_results.append({
             "index": route["index"],
             "summary": summary,
             "checkpoints": checkpoints,
-            "geometry": route["geometry"],
+            "geometry": geometry,
             "heatmap_grid": heatmap_grid
         })
     
-    # get recommendation
     summaries = [r["summary"] for r in route_results]
     recommendation = recommend_route(summaries)
     
-    # get corridor heatmap data
-    heatmap = fetch_corridor_weather(routes, departure)
+    corridor = build_corridor_heatmap(routes, departure_utc, load_lb)
     
     return JsonResponse({
         "origin": {"text": origin_text, "coords": origin_coords},
         "destination": {"text": dest_text, "coords": dest_coords},
-        "departure": departure.isoformat(),
+        "departure": departure_utc.replace(microsecond=0).isoformat(),
         "load_lb": load_lb,
         "checkpoint_interval_miles": interval,
         "routes": route_results,
         "alternatives_info": alternatives_info,
         "recommendation": recommendation,
-        "heatmap": heatmap
+        "corridor": corridor
     })
 
 

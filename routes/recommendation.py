@@ -1,13 +1,7 @@
 from .risk import RISK_NAMES, RISK_LOW, RISK_NO_TRAVEL
 
 
-def compute_route_summary(route: dict, checkpoints: list[dict], load_lb: float) -> dict:
-    """
-    Compute risk statistics for a route based on its checkpoints.
-    
-    Miles per checkpoint = distance it covers (half the gap to each neighbor,
-    endpoints clipped to the route bounds).
-    """
+def compute_route_summary(route: dict, checkpoints: list[dict]) -> dict:
     total_miles = route["distance_m"] / 1609.34
     miles_by_risk = {name: 0.0 for name in RISK_NAMES}
     weighted_risk = 0.0

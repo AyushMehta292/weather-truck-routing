@@ -1,13 +1,11 @@
 import requests
 import hashlib
 import json
-from datetime import datetime, timedelta
-from functools import lru_cache
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
-# simple in-memory cache for weather responses (cleared on restart, which is fine for serverless)
 _weather_cache: dict[str, tuple[datetime, dict]] = {}
 CACHE_TTL_MINUTES = 15
 
@@ -27,40 +25,46 @@ def _get_cached(key: str) -> Optional[dict]:
 
 def _set_cached(key: str, data: dict):
     _weather_cache[key] = (datetime.now(), data)
-    # prevent unbounded growth
     if len(_weather_cache) > 100:
         oldest = min(_weather_cache.keys(), key=lambda k: _weather_cache[k][0])
         del _weather_cache[oldest]
 
 
-def fetch_weather_for_checkpoints(checkpoints: list[dict], departure: datetime = None) -> tuple[list[dict], list[dict]]:
+def fetch_weather_for_checkpoints(checkpoints: list[dict], departure: datetime) -> tuple[list[dict], list[dict]]:
     """
     Fetch hourly forecast for all checkpoint coordinates.
-    Open-Meteo allows batching many coordinates in one request.
-    
     Returns (checkpoints, raw_weather_data) so we can reuse it for the heatmap grid.
     """
     if not checkpoints:
         return [], []
+    
+    max_eta_hours = 0
+    for cp in checkpoints:
+        if isinstance(cp.get("eta"), datetime):
+            eta_hours = (cp["eta"] - departure).total_seconds() / 3600
+            if eta_hours > max_eta_hours:
+                max_eta_hours = eta_hours
+    
+    forecast_hours = int(48 + max_eta_hours + 2)
+    forecast_hours = min(forecast_hours, 168)
     
     batch_size = 50
     all_weather = []
     
     for i in range(0, len(checkpoints), batch_size):
         batch = checkpoints[i:i + batch_size]
-        weather_data = _fetch_batch(batch, forecast_days=3)
+        weather_data = _fetch_batch(batch, forecast_hours=forecast_hours)
         all_weather.extend(weather_data)
     
     for cp, weather in zip(checkpoints, all_weather):
-        cp["weather"] = _extract_weather_at_eta(weather, cp["eta"])
+        cp["weather"] = _extract_weather_at_time(weather, cp["eta"])
     
     return checkpoints, all_weather
 
 
-def _fetch_batch(checkpoints: list[dict], forecast_days: int = 3, forecast_hours: int = None) -> list[dict]:
-    """Fetch weather for a batch of coordinates with caching."""
-    lats = ",".join(str(round(cp["lat"], 4)) for cp in checkpoints)
-    lons = ",".join(str(round(cp["lon"], 4)) for cp in checkpoints)
+def _fetch_batch(checkpoints: list[dict], forecast_hours: int = 168) -> list[dict]:
+    lats = ",".join(str(round(cp["lat"], 5)) for cp in checkpoints)
+    lons = ",".join(str(round(cp["lon"], 5)) for cp in checkpoints)
     
     params = {
         "latitude": lats,
@@ -68,12 +72,9 @@ def _fetch_batch(checkpoints: list[dict], forecast_days: int = 3, forecast_hours
         "hourly": "wind_gusts_10m,rain,showers,snowfall",
         "wind_speed_unit": "mph",
         "precipitation_unit": "inch",
-        "timezone": "auto"
+        "timezone": "GMT",
+        "forecast_hours": forecast_hours
     }
-    if forecast_hours:
-        params["forecast_hours"] = forecast_hours
-    else:
-        params["forecast_days"] = forecast_days
     
     params_hash = hashlib.md5(json.dumps(params, sort_keys=True).encode()).hexdigest()[:8]
     cache_key = _cache_key(lats, lons, params_hash)
@@ -82,9 +83,6 @@ def _fetch_batch(checkpoints: list[dict], forecast_days: int = 3, forecast_hours
     if cached:
         return cached if isinstance(cached, list) else [cached]
     
-    # Using wind_gusts_10m rather than wind_speed_10m because gusts better represent
-    # peak danger to trucks - a 55mph gust can tip a high-profile truck even if
-    # sustained wind is lower. This is the more conservative/safer choice.
     resp = requests.get(OPEN_METEO_URL, params=params, timeout=30)
     resp.raise_for_status()
     data = resp.json()
@@ -96,53 +94,60 @@ def _fetch_batch(checkpoints: list[dict], forecast_days: int = 3, forecast_hours
     return [data]
 
 
-def _extract_weather_at_eta(weather_data: dict, eta: datetime) -> dict:
-    """
-    Find the forecast hour matching the ETA (rounded to nearest hour).
-    """
+def _extract_weather_at_time(weather_data: dict, target: datetime) -> dict:
+    """Extract weather for a specific UTC time, returning None values if outside forecast window."""
     hourly = weather_data.get("hourly", {})
     times = hourly.get("time", [])
+    
+    if not times:
+        return {"wind_mph": None, "rain_in_hr": None, "snow_in_hr": None}
+    
+    target_utc = target.astimezone(timezone.utc) if target.tzinfo else target.replace(tzinfo=timezone.utc)
+    
+    if target_utc.minute >= 30:
+        target_rounded = target_utc.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    else:
+        target_rounded = target_utc.replace(minute=0, second=0, microsecond=0)
+    
+    target_str = target_rounded.strftime("%Y-%m-%dT%H:00")
+    
+    try:
+        idx = times.index(target_str)
+    except ValueError:
+        first_time = datetime.fromisoformat(times[0]).replace(tzinfo=timezone.utc)
+        last_time = datetime.fromisoformat(times[-1]).replace(tzinfo=timezone.utc)
+        if target_rounded < first_time or target_rounded > last_time:
+            return {"wind_mph": None, "rain_in_hr": None, "snow_in_hr": None}
+        idx = _find_nearest_hour(times, target_rounded)
+    
     wind_gusts = hourly.get("wind_gusts_10m", [])
     rain = hourly.get("rain", [])
     showers = hourly.get("showers", [])
     snowfall = hourly.get("snowfall", [])
     
-    if not times:
-        return {"wind_mph": 0, "rain_in_hr": 0, "snow_in_hr": 0}
+    wind = wind_gusts[idx] if idx < len(wind_gusts) else None
+    rain_val = rain[idx] if idx < len(rain) else None
+    showers_val = showers[idx] if idx < len(showers) else None
+    snow_val = snowfall[idx] if idx < len(snowfall) else None
     
-    # round to nearest hour
-    if eta.minute >= 30:
-        eta_rounded = eta.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-    else:
-        eta_rounded = eta.replace(minute=0, second=0, microsecond=0)
-    
-    eta_str = eta_rounded.strftime("%Y-%m-%dT%H:00")
-    try:
-        idx = times.index(eta_str)
-    except ValueError:
-        idx = _find_nearest_hour(times, eta_rounded)
-    
-    wind = wind_gusts[idx] if idx < len(wind_gusts) else 0
-    # rain = rain + showers (showers are convective rain, excluded from "rain")
-    rain_val = (rain[idx] if idx < len(rain) else 0) or 0
-    showers_val = (showers[idx] if idx < len(showers) else 0) or 0
-    snow_val = (snowfall[idx] if idx < len(snowfall) else 0) or 0
+    rain_total = None
+    if rain_val is not None or showers_val is not None:
+        rain_total = (rain_val or 0) + (showers_val or 0)
     
     return {
-        "wind_mph": wind or 0,
-        "rain_in_hr": rain_val + showers_val,
+        "wind_mph": wind,
+        "rain_in_hr": rain_total,
         "snow_in_hr": snow_val
     }
 
 
 def _find_nearest_hour(times: list[str], target: datetime) -> int:
-    """Find index of the nearest hour in the forecast."""
     best_idx = 0
     best_diff = float('inf')
     
     for i, t in enumerate(times):
         try:
-            forecast_time = datetime.fromisoformat(t)
+            forecast_time = datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
             diff = abs((forecast_time - target).total_seconds())
             if diff < best_diff:
                 best_diff = diff
@@ -153,159 +158,128 @@ def _find_nearest_hour(times: list[str], target: datetime) -> int:
     return best_idx
 
 
-def extract_weather_at_offset(weather_data: dict, departure: datetime,
-                               eta_offset_hours: float, hour_shift: int) -> dict:
-    """
-    Get weather for a checkpoint at a given departure shift.
-    
-    The effective forecast hour = departure + hour_shift + eta_offset (time to reach checkpoint).
-    """
-    hourly = weather_data.get("hourly", {})
-    times = hourly.get("time", [])
-    wind_gusts = hourly.get("wind_gusts_10m", [])
-    rain = hourly.get("rain", [])
-    showers = hourly.get("showers", [])
-    snowfall = hourly.get("snowfall", [])
-    
-    if not times:
-        return {"wind_mph": 0, "rain_in_hr": 0, "snow_in_hr": 0}
-    
-    # target time = departure + shift + eta_offset
-    target = departure + timedelta(hours=hour_shift + eta_offset_hours)
-    
-    # round to nearest hour
-    if target.minute >= 30:
-        target_rounded = target.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-    else:
-        target_rounded = target.replace(minute=0, second=0, microsecond=0)
-    
-    target_str = target_rounded.strftime("%Y-%m-%dT%H:00")
-    try:
-        idx = times.index(target_str)
-    except ValueError:
-        idx = _find_nearest_hour(times, target_rounded)
-    
-    wind = wind_gusts[idx] if idx < len(wind_gusts) else 0
-    rain_val = (rain[idx] if idx < len(rain) else 0) or 0
-    showers_val = (showers[idx] if idx < len(showers) else 0) or 0
-    snow_val = (snowfall[idx] if idx < len(snowfall) else 0) or 0
-    
-    return {
-        "wind_mph": wind or 0,
-        "rain_in_hr": rain_val + showers_val,
-        "snow_in_hr": snow_val
-    }
-
-
 def build_checkpoint_heatmap_grid(checkpoints: list[dict], raw_weather: list[dict],
-                                   departure: datetime, load_lb: float) -> list[list[int]]:
+                                   departure: datetime, load_lb: float) -> list[list[Optional[int]]]:
     """
     Build a 48-hour risk grid for each checkpoint.
-    
-    Returns a list (per checkpoint) of 48 risk levels (0-4), one per hour offset from departure.
-    Uses the same risk + load rules as the main checkpoint classification.
+    Returns a list (per checkpoint) of 48 risk levels (0-4 or None if outside forecast).
     """
     from .risk import classify_checkpoint_risk
+    
+    departure_utc = departure.astimezone(timezone.utc) if departure.tzinfo else departure.replace(tzinfo=timezone.utc)
     
     grid = []
     
     for i, cp in enumerate(checkpoints):
         if i >= len(raw_weather):
-            grid.append([0] * 48)
+            grid.append([None] * 48)
             continue
         
-        # hours from departure to reach this checkpoint
-        eta_offset = cp["distance_miles"] / 50.0  # rough estimate ~50mph avg
+        cp_eta = cp.get("eta")
+        if isinstance(cp_eta, str):
+            cp_eta = datetime.fromisoformat(cp_eta)
+        if cp_eta and cp_eta.tzinfo:
+            cp_eta = cp_eta.astimezone(timezone.utc)
         
-        hourly_risks = []
+        if cp_eta:
+            eta_offset_hours = (cp_eta - departure_utc).total_seconds() / 3600
+        else:
+            eta_offset_hours = cp["distance_miles"] / 50.0
+        
+        hourly_risks: list[Optional[int]] = []
         for hour_shift in range(48):
-            weather = extract_weather_at_offset(raw_weather[i], departure, eta_offset, hour_shift)
-            risk_data = classify_checkpoint_risk(weather, load_lb)
-            hourly_risks.append(risk_data["overall_risk"])
+            target_time = departure_utc + timedelta(hours=hour_shift + eta_offset_hours)
+            weather = _extract_weather_at_time(raw_weather[i], target_time)
+            
+            if weather["wind_mph"] is None:
+                hourly_risks.append(None)
+            else:
+                risk_data = classify_checkpoint_risk(weather, load_lb)
+                hourly_risks.append(risk_data["overall_risk"])
         
         grid.append(hourly_risks)
     
     return grid
 
 
-def fetch_corridor_weather(routes: list[dict], departure: datetime) -> dict:
+def build_corridor_heatmap(routes: list[dict], departure: datetime, load_lb: float) -> dict:
     """
-    Fetch 48-hour weather grid for the trip corridor.
-    Returns hourly data for grid points so the frontend can render a time-slider heatmap.
+    Build corridor heatmap by sampling points along routes with perpendicular offsets.
+    Returns risk levels per point per hour for the 48h window from departure.
     """
-    all_coords = []
+    from .risk import classify_checkpoint_risk
+    
+    departure_utc = departure.astimezone(timezone.utc) if departure.tzinfo else departure.replace(tzinfo=timezone.utc)
+    
+    corridor_points = []
+    seen_coords = set()
+    
     for route in routes:
-        all_coords.extend(route.get("geometry", []))
+        geometry = route.get("geometry", [])
+        if not geometry:
+            continue
+        
+        total_dist = route.get("distance_m", 0)
+        if total_dist == 0:
+            continue
+        
+        sample_interval = 40000
+        num_samples = max(2, int(total_dist / sample_interval))
+        
+        for i in range(num_samples + 1):
+            frac = i / num_samples
+            idx = int(frac * (len(geometry) - 1))
+            lat, lon = geometry[idx]
+            
+            offsets = [(0, 0), (0.15, 0), (-0.15, 0), (0, 0.15), (0, -0.15)]
+            for lat_off, lon_off in offsets:
+                plat = round(lat + lat_off, 4)
+                plon = round(lon + lon_off, 4)
+                coord_key = (plat, plon)
+                if coord_key not in seen_coords:
+                    seen_coords.add(coord_key)
+                    corridor_points.append({"lat": plat, "lon": plon})
     
-    if not all_coords:
-        return {"points": [], "hours": [], "bounds": None}
+    if len(corridor_points) > 100:
+        step = len(corridor_points) // 100
+        corridor_points = corridor_points[::step][:100]
     
-    min_lat = min(c[0] for c in all_coords)
-    max_lat = max(c[0] for c in all_coords)
-    min_lon = min(c[1] for c in all_coords)
-    max_lon = max(c[1] for c in all_coords)
+    if not corridor_points:
+        return {"points": [], "bounds": None}
     
-    padding = 0.5
-    min_lat -= padding
-    max_lat += padding
-    min_lon -= padding
-    max_lon += padding
+    weather_data = _fetch_batch(corridor_points, forecast_hours=168)
     
-    grid_spacing = 0.4
-    grid_points = []
-    
-    lat = min_lat
-    while lat <= max_lat:
-        lon = min_lon
-        while lon <= max_lon:
-            grid_points.append({"lat": round(lat, 4), "lon": round(lon, 4)})
-            lon += grid_spacing
-        lat += grid_spacing
-    
-    if len(grid_points) > 80:
-        step = len(grid_points) // 80
-        grid_points = grid_points[::step][:80]
-    
-    # fetch with caching
-    weather_data = _fetch_batch(grid_points, forecast_hours=48)
-    
-    heatmap_points = []
-    for i, point in enumerate(grid_points):
+    result_points = []
+    for i, point in enumerate(corridor_points):
         if i >= len(weather_data):
             break
         
-        hourly = weather_data[i].get("hourly", {})
-        times = hourly.get("time", [])
+        hourly_risks: list[Optional[int]] = []
+        for hour_shift in range(48):
+            target_time = departure_utc + timedelta(hours=hour_shift)
+            weather = _extract_weather_at_time(weather_data[i], target_time)
+            
+            if weather["wind_mph"] is None:
+                hourly_risks.append(None)
+            else:
+                risk_data = classify_checkpoint_risk(weather, load_lb)
+                hourly_risks.append(risk_data["overall_risk"])
         
-        point_data = {
+        result_points.append({
             "lat": point["lat"],
             "lon": point["lon"],
-            "hourly": []
-        }
-        
-        for j, t in enumerate(times[:48]):
-            wind = hourly.get("wind_gusts_10m", [])[j] if j < len(hourly.get("wind_gusts_10m", [])) else 0
-            rain_val = hourly.get("rain", [])[j] if j < len(hourly.get("rain", [])) else 0
-            showers_val = hourly.get("showers", [])[j] if j < len(hourly.get("showers", [])) else 0
-            snow_val = hourly.get("snowfall", [])[j] if j < len(hourly.get("snowfall", [])) else 0
-            
-            point_data["hourly"].append({
-                "hour": j,
-                "time": t,
-                "wind_mph": wind or 0,
-                "rain_in_hr": (rain_val or 0) + (showers_val or 0),
-                "snow_in_hr": snow_val or 0
-            })
-        
-        heatmap_points.append(point_data)
+            "risk": hourly_risks
+        })
+    
+    all_lats = [p["lat"] for p in corridor_points]
+    all_lons = [p["lon"] for p in corridor_points]
     
     return {
-        "departure": departure.isoformat(),
-        "points": heatmap_points,
+        "points": result_points,
         "bounds": {
-            "min_lat": min_lat,
-            "max_lat": max_lat,
-            "min_lon": min_lon,
-            "max_lon": max_lon
+            "min_lat": min(all_lats),
+            "max_lat": max(all_lats),
+            "min_lon": min(all_lons),
+            "max_lon": max(all_lons)
         }
     }

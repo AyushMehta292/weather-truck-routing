@@ -33,7 +33,7 @@ class TestMilesAttribution:
             make_checkpoint(100, RISK_LOW)
         ]
         
-        summary = compute_route_summary(route, checkpoints, 20000)
+        summary = compute_route_summary(route, checkpoints)
         
         assert summary["miles_by_risk"]["Low"] == pytest.approx(50, rel=0.1)
         assert summary["miles_by_risk"]["High"] == pytest.approx(50, rel=0.1)
@@ -49,7 +49,7 @@ class TestMilesAttribution:
             make_checkpoint(100, RISK_SEVERE)  # 25 mi
         ]
         
-        summary = compute_route_summary(route, checkpoints, 20000)
+        summary = compute_route_summary(route, checkpoints)
         
         assert summary["miles_by_risk"]["Low"] == pytest.approx(37.5, rel=0.1)
         assert summary["miles_by_risk"]["High"] == pytest.approx(37.5, rel=0.1)
@@ -60,7 +60,7 @@ class TestMilesAttribution:
         route = make_route(0, 10 * 1609.34, 600)
         checkpoints = [make_checkpoint(0, RISK_LOW)]
         
-        summary = compute_route_summary(route, checkpoints, 20000)
+        summary = compute_route_summary(route, checkpoints)
         # single checkpoint covers 0 miles (no neighbors)
         assert summary["miles_by_risk"]["Low"] == 0
 
