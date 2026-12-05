@@ -15,3 +15,55 @@ body {
   height: 100vh;
   display: flex;
 }
+
+.sidebar {
+  width: 360px;
+  min-width: 360px;
+  height: 100%;
+  background: white;
+  border-right: 1px solid #e5e7eb;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-section {
+  padding: 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.sidebar-section h2 {
+  font-size: 18px;
+  margin-bottom: 16px;
+}
+
+.sidebar-section h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  color: #666;
+}
+
+.error-box {
+  margin: 12px 16px;
+  padding: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  color: #dc2626;
+  font-size: 13px;
+}
+
+.route-card-simple {
+  padding: 10px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.route-card-simple.selected {
+  background: #eff6ff;
+  border-color: #3b82f6;
+}

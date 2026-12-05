@@ -1,0 +1,30 @@
+.route-map {
+  flex: 1;
+  height: 100%;
+}
+
+.maplibregl-popup-content {
+  padding: 0;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.checkpoint-popup {
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.popup-header {
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.popup-factor {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #e5e7eb;
+  color: #666;
+  font-size: 12px;
+}

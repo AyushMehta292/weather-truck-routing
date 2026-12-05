@@ -1,0 +1,338 @@
+import { useEffect, useRef, useMemo, useState } from 'react';
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type { FeatureCollection, Point } from 'geojson';
+import type { ApiResponse, Checkpoint } from '../types';
+import { RISK_COLORS, formatLocalTime } from '../utils';
+import './RouteMap.css';
+
+interface Props {
+  data: ApiResponse | null;
+  selectedRoute: number;
+  onSelectRoute: (index: number) => void;
+}
+
+function getRiskFactor(checkpoint: Checkpoint): string {
+  const { weather, risk } = checkpoint;
+  const factors: string[] = [];
+
+  if (risk.wind_risk === risk.overall_risk && risk.wind_risk > 0) {
+    factors.push(`Wind: ${weather.wind_mph.toFixed(1)} mph`);
+  }
+  if (risk.rain_risk === risk.overall_risk && risk.rain_risk > 0) {
+    factors.push(`Rain: ${weather.rain_in_hr.toFixed(2)} in/hr`);
+  }
+  if (risk.snow_risk === risk.overall_risk && risk.snow_risk > 0) {
+    factors.push(`Snow: ${weather.snow_in_hr.toFixed(2)} in/hr`);
+  }
+
+  if (factors.length === 0 && risk.overall_risk === 0) {
+    return 'All conditions low';
+  }
+
+  return factors.join(', ') || `Overall: ${risk.risk_name}`;
+}
+
+export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const popupRef = useRef<maplibregl.Popup | null>(null);
+  const [mapLoaded, setMapLoaded] = useState(false);
+
+  // convert routes to GeoJSON
+  const routeFeatures = useMemo(() => {
+    if (!data) return null;
+
+    return data.routes.map((route) => ({
+      type: 'Feature' as const,
+      properties: {
+        index: route.index,
+        isSelected: route.index === selectedRoute,
+        isRecommended: route.index === data.recommendation.recommended_index,
+      },
+      geometry: {
+        type: 'LineString' as const,
+        coordinates: route.geometry.map(([lat, lon]) => [lon, lat]),
+      },
+    }));
+  }, [data, selectedRoute]);
+
+  // convert checkpoints to GeoJSON
+  const checkpointFeatures = useMemo(() => {
+    if (!data) return null;
+
+    const route = data.routes.find((r) => r.index === selectedRoute);
+    if (!route) return null;
+
+    return route.checkpoints.map((cp, i) => ({
+      type: 'Feature' as const,
+      properties: {
+        id: `${selectedRoute}-${i}`,
+        riskName: cp.risk.risk_name,
+        riskLevel: cp.risk.overall_risk,
+        eta: cp.eta,
+        distance: cp.distance_miles,
+        wind: cp.weather.wind_mph,
+        rain: cp.weather.rain_in_hr,
+        snow: cp.weather.snow_in_hr,
+        riskFactor: getRiskFactor(cp),
+      },
+      geometry: {
+        type: 'Point' as const,
+        coordinates: [cp.lon, cp.lat],
+      },
+    }));
+  }, [data, selectedRoute]);
+
+  // init map
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: {
+        version: 8,
+        sources: {
+          osm: {
+            type: 'raster',
+            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+            tileSize: 256,
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+          },
+        },
+        layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
+      },
+      center: [-98, 39],
+      zoom: 4,
+    });
+
+    map.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+    popupRef.current = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+    });
+
+    map.on('load', () => {
+      setMapLoaded(true);
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // update route layers when map is loaded and data changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || !routeFeatures) return;
+
+    // remove old layers/sources
+    ['routes-bg', 'routes-line', 'routes-selected'].forEach((id) => {
+      if (map.getLayer(id)) map.removeLayer(id);
+    });
+    if (map.getSource('routes')) map.removeSource('routes');
+
+    const geojson: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: routeFeatures,
+    };
+
+    map.addSource('routes', { type: 'geojson', data: geojson });
+
+    // background stroke for non-selected routes
+    map.addLayer({
+      id: 'routes-bg',
+      type: 'line',
+      source: 'routes',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#64748b',
+        'line-width': 8,
+        'line-opacity': 0.4,
+      },
+      filter: ['!=', ['get', 'isSelected'], true],
+    });
+
+    // non-selected routes colored line
+    map.addLayer({
+      id: 'routes-line',
+      type: 'line',
+      source: 'routes',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': [
+          'case',
+          ['get', 'isRecommended'],
+          '#22c55e',
+          '#6366f1',
+        ],
+        'line-width': 5,
+        'line-opacity': 0.7,
+      },
+      filter: ['!=', ['get', 'isSelected'], true],
+    });
+
+    // selected route on top with highlight
+    map.addLayer({
+      id: 'routes-selected',
+      type: 'line',
+      source: 'routes',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': [
+          'case',
+          ['get', 'isRecommended'],
+          '#16a34a',
+          '#2563eb',
+        ],
+        'line-width': 7,
+      },
+      filter: ['==', ['get', 'isSelected'], true],
+    });
+  }, [mapLoaded, routeFeatures]);
+
+  // route click handler
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+
+    const handleRouteClick = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+      if (e.features && e.features[0]) {
+        const idx = e.features[0].properties?.index;
+        if (typeof idx === 'number') onSelectRoute(idx);
+      }
+    };
+
+    map.on('click', 'routes-bg', handleRouteClick);
+    map.on('click', 'routes-line', handleRouteClick);
+
+    return () => {
+      map.off('click', 'routes-bg', handleRouteClick);
+      map.off('click', 'routes-line', handleRouteClick);
+    };
+  }, [mapLoaded, onSelectRoute]);
+
+  // update checkpoint layer
+  useEffect(() => {
+    const map = mapRef.current;
+    const popup = popupRef.current;
+    if (!map || !mapLoaded || !popup) return;
+
+    if (map.getLayer('checkpoints')) map.removeLayer('checkpoints');
+    if (map.getSource('checkpoints')) map.removeSource('checkpoints');
+
+    if (!checkpointFeatures) return;
+
+    const geojson: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: checkpointFeatures,
+    };
+
+    map.addSource('checkpoints', { type: 'geojson', data: geojson });
+
+    map.addLayer({
+      id: 'checkpoints',
+      type: 'circle',
+      source: 'checkpoints',
+      paint: {
+        'circle-radius': 8,
+        'circle-color': [
+          'match',
+          ['get', 'riskName'],
+          'Low', RISK_COLORS.Low,
+          'Moderate', RISK_COLORS.Moderate,
+          'High', RISK_COLORS.High,
+          'Severe', RISK_COLORS.Severe,
+          'NoTravel', RISK_COLORS.NoTravel,
+          '#888',
+        ],
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fff',
+      },
+    });
+
+    const handleMouseEnter = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+      map.getCanvas().style.cursor = 'pointer';
+      if (!e.features || !e.features[0]) return;
+
+      const f = e.features[0];
+      const geom = f.geometry as Point;
+      const coords: [number, number] = [geom.coordinates[0], geom.coordinates[1]];
+      const props = f.properties!;
+
+      const html = `
+        <div class="checkpoint-popup">
+          <div class="popup-header" style="color: ${RISK_COLORS[props.riskName]}">${props.riskName}</div>
+          <div><strong>ETA:</strong> ${formatLocalTime(props.eta)}</div>
+          <div><strong>Mile:</strong> ${Number(props.distance).toFixed(1)}</div>
+          <div><strong>Wind:</strong> ${Number(props.wind).toFixed(1)} mph</div>
+          <div><strong>Rain:</strong> ${Number(props.rain).toFixed(2)} in/hr</div>
+          <div><strong>Snow:</strong> ${Number(props.snow).toFixed(2)} in/hr</div>
+          <div class="popup-factor">${props.riskFactor}</div>
+        </div>
+      `;
+
+      popup.setLngLat(coords).setHTML(html).addTo(map);
+    };
+
+    const handleMouseLeave = () => {
+      map.getCanvas().style.cursor = '';
+      popup.remove();
+    };
+
+    map.on('mouseenter', 'checkpoints', handleMouseEnter);
+    map.on('mouseleave', 'checkpoints', handleMouseLeave);
+
+    return () => {
+      map.off('mouseenter', 'checkpoints', handleMouseEnter);
+      map.off('mouseleave', 'checkpoints', handleMouseLeave);
+    };
+  }, [mapLoaded, checkpointFeatures]);
+
+  // fit bounds when data changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || !data) return;
+
+    const allCoords: [number, number][] = [];
+    data.routes.forEach((route) => {
+      route.geometry.forEach(([lat, lon]) => {
+        allCoords.push([lon, lat]);
+      });
+    });
+
+    if (allCoords.length === 0) return;
+
+    const bounds = allCoords.reduce(
+      (b, coord) => b.extend(coord),
+      new maplibregl.LngLatBounds(allCoords[0], allCoords[0])
+    );
+
+    map.fitBounds(bounds, { padding: 60, maxZoom: 9 });
+  }, [mapLoaded, data]);
+
+  // fit to selected route when it changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || !data) return;
+
+    const route = data.routes.find((r) => r.index === selectedRoute);
+    if (!route) return;
+
+    const coords: [number, number][] = route.geometry.map(([lat, lon]) => [lon, lat]);
+    if (coords.length === 0) return;
+
+    const bounds = coords.reduce(
+      (b, coord) => b.extend(coord),
+      new maplibregl.LngLatBounds(coords[0], coords[0])
+    );
+
+    map.fitBounds(bounds, { padding: 60, maxZoom: 9 });
+  }, [mapLoaded, selectedRoute, data]);
+
+  return <div ref={containerRef} className="route-map" />;
+}
