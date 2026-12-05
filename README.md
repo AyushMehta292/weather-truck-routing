@@ -2,7 +2,7 @@
 
 A web app that helps truck drivers choose the safest route based on weather conditions, load weight, and travel time.
 
-**Live:** TBD
+**Live:** https://weather-truck-routing-three.vercel.app
 
 ## What it does
 
@@ -13,7 +13,7 @@ A web app that helps truck drivers choose the safest route based on weather cond
 - Applies load-based adjustments for high winds
 - Recommends the safest route
 - Shows all routes, checkpoints, and risk levels on an interactive map
-- Includes a 48-hour heatmap slider to see how conditions change with departure time
+- Includes a 48-hour departure slider with corridor heatmap overlay
 
 ## Local setup
 
@@ -83,15 +83,18 @@ Each checkpoint's overall risk is the worst of wind, rain, and snow, with load r
 
 Weather is fetched for each checkpoint using the forecast hour nearest to: departure time + ETA at that checkpoint. The ETA is computed from OSRM's step-by-step duration data, not a constant speed assumption.
 
+All times are normalized to UTC internally to avoid naive/aware datetime mixing.
+
 ## Route recommendation
 
 Routes are ranked by a strict sort key (not weighted):
 
 1. Has any No Travel miles (true ranks last)
-2. Severe miles (fewer is better)
-3. High miles (fewer is better)
-4. Average risk (lower is better)
-5. Duration (shorter is better)
+2. No Travel miles (fewer is better, when comparing routes that all have NT)
+3. Severe miles (fewer is better)
+4. High miles (fewer is better)
+5. Average risk (lower is better)
+6. Duration (shorter is better)
 
 ## Miles attribution
 
@@ -108,6 +111,15 @@ When OSRM returns fewer than 3 alternatives, the app generates detour routes by 
 
 Weather responses are cached in memory for 15 minutes. The cache is bounded to 100 entries and clears on restart.
 
+## Design notes
+
+- **React + TypeScript + Vite** for the frontend, deployed as static assets
+- **Django REST** for the backend API, deployed as a serverless function on Vercel
+- **MapLibre GL** for map rendering (open-source alternative to Mapbox)
+- **Corridor heatmap** shows risk across a wider area, not just along the route line
+- Risk colors follow a traffic-light pattern (green/yellow/orange/red/purple)
+- Mobile-responsive layout with the sidebar stacking above the map on narrow screens
+
 ## Known limitations
 
 - Relies on public APIs which may be rate-limited or occasionally unavailable
@@ -115,4 +127,4 @@ Weather responses are cached in memory for 15 minutes. The cache is bounded to 1
 - Checkpoint weather is sampled at intervals, not continuous
 - Load rules only consider wind, not how load affects handling in rain/snow
 - No account creation or saved routes
-- Heatmap grid uses a simplified miles-per-checkpoint attribution (not the half-gap formula used for the main summary)
+- Heatmap slider miles breakdown uses simplified equal-share attribution
