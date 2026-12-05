@@ -1,4 +1,4 @@
-import { useEffect, useRef, useMemo, useState } from 'react';
+import { useEffect, useRef, useMemo, useState, useCallback } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, Point } from 'geojson';
@@ -40,6 +40,10 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
+  const handlersRef = useRef<{
+    mouseEnter: ((e: maplibregl.MapMouseEvent) => void) | null;
+    mouseLeave: (() => void) | null;
+  }>({ mouseEnter: null, mouseLeave: null });
   const [mapLoaded, setMapLoaded] = useState(false);
 
   const routeFeatures = useMemo(() => {
@@ -89,6 +93,64 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
       };
     });
   }, [data, selectedRoute, hourOffset]);
+
+  const corridorFeatures = useMemo(() => {
+    if (!data?.corridor?.points) return null;
+    
+    return data.corridor.points.map((point, i) => {
+      const riskLevel = point.risk[hourOffset];
+      const riskName = riskLevel !== null ? (RISK_NAMES[riskLevel] || 'Low') : null;
+      
+      return {
+        type: 'Feature' as const,
+        properties: {
+          id: `corridor-${i}`,
+          riskLevel,
+          riskName,
+        },
+        geometry: {
+          type: 'Point' as const,
+          coordinates: [point.lon, point.lat],
+        },
+      };
+    }).filter(f => f.properties.riskLevel !== null);
+  }, [data, hourOffset]);
+
+  const handleMouseEnter = useCallback((e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+    const map = mapRef.current;
+    const popup = popupRef.current;
+    if (!map || !popup || !e.features || !e.features[0]) return;
+
+    map.getCanvas().style.cursor = 'pointer';
+    
+    const f = e.features[0];
+    const geom = f.geometry as Point;
+    const coords: [number, number] = [geom.coordinates[0], geom.coordinates[1]];
+    const props = f.properties!;
+
+    const html = `
+      <div class="checkpoint-popup">
+        <div class="popup-header" style="color: ${RISK_COLORS[props.riskName]}">${props.riskName}</div>
+        <div><strong>ETA:</strong> ${formatLocalTime(props.eta)}</div>
+        <div><strong>Mile:</strong> ${Number(props.distance).toFixed(1)}</div>
+        <div><strong>Wind:</strong> ${Number(props.wind).toFixed(1)} mph</div>
+        <div><strong>Rain:</strong> ${Number(props.rain).toFixed(2)} in/hr</div>
+        <div><strong>Snow:</strong> ${Number(props.snow).toFixed(2)} in/hr</div>
+        <div class="popup-factor">${props.riskFactor}</div>
+      </div>
+    `;
+
+    popup.setLngLat(coords).setHTML(html).addTo(map);
+  }, []);
+
+  const handleMouseLeave = useCallback(() => {
+    const map = mapRef.current;
+    const popup = popupRef.current;
+    if (!map || !popup) return;
+    
+    map.getCanvas().style.cursor = '';
+    popup.remove();
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -221,11 +283,55 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
     };
   }, [mapLoaded, onSelectRoute]);
 
-  // update checkpoints - use setData for smooth updates without remounting
   useEffect(() => {
     const map = mapRef.current;
-    const popup = popupRef.current;
-    if (!map || !mapLoaded || !popup) return;
+    if (!map || !mapLoaded) return;
+
+    const source = map.getSource('corridor') as maplibregl.GeoJSONSource | undefined;
+    
+    if (!corridorFeatures || corridorFeatures.length === 0) {
+      if (map.getLayer('corridor')) map.removeLayer('corridor');
+      if (source) map.removeSource('corridor');
+      return;
+    }
+
+    const geojson: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: corridorFeatures,
+    };
+
+    if (source) {
+      source.setData(geojson);
+      return;
+    }
+
+    map.addSource('corridor', { type: 'geojson', data: geojson });
+
+    map.addLayer({
+      id: 'corridor',
+      type: 'circle',
+      source: 'corridor',
+      paint: {
+        'circle-radius': 20,
+        'circle-blur': 1,
+        'circle-opacity': 0.4,
+        'circle-color': [
+          'match',
+          ['get', 'riskName'],
+          'Low', RISK_COLORS.Low,
+          'Moderate', RISK_COLORS.Moderate,
+          'High', RISK_COLORS.High,
+          'Severe', RISK_COLORS.Severe,
+          'NoTravel', RISK_COLORS.NoTravel,
+          'transparent',
+        ],
+      },
+    }, 'routes-bg');
+  }, [mapLoaded, corridorFeatures]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
 
     const source = map.getSource('checkpoints') as maplibregl.GeoJSONSource | undefined;
     
@@ -268,43 +374,20 @@ export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRout
       },
     });
 
-    const handleMouseEnter = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      map.getCanvas().style.cursor = 'pointer';
-      if (!e.features || !e.features[0]) return;
-
-      const f = e.features[0];
-      const geom = f.geometry as Point;
-      const coords: [number, number] = [geom.coordinates[0], geom.coordinates[1]];
-      const props = f.properties!;
-
-      const html = `
-        <div class="checkpoint-popup">
-          <div class="popup-header" style="color: ${RISK_COLORS[props.riskName]}">${props.riskName}</div>
-          <div><strong>ETA:</strong> ${formatLocalTime(props.eta)}</div>
-          <div><strong>Mile:</strong> ${Number(props.distance).toFixed(1)}</div>
-          <div><strong>Wind:</strong> ${Number(props.wind).toFixed(1)} mph</div>
-          <div><strong>Rain:</strong> ${Number(props.rain).toFixed(2)} in/hr</div>
-          <div><strong>Snow:</strong> ${Number(props.snow).toFixed(2)} in/hr</div>
-          <div class="popup-factor">${props.riskFactor}</div>
-        </div>
-      `;
-
-      popup.setLngLat(coords).setHTML(html).addTo(map);
-    };
-
-    const handleMouseLeave = () => {
-      map.getCanvas().style.cursor = '';
-      popup.remove();
-    };
-
     map.on('mouseenter', 'checkpoints', handleMouseEnter);
     map.on('mouseleave', 'checkpoints', handleMouseLeave);
 
+    handlersRef.current = { mouseEnter: handleMouseEnter, mouseLeave: handleMouseLeave };
+
     return () => {
-      map.off('mouseenter', 'checkpoints', handleMouseEnter);
-      map.off('mouseleave', 'checkpoints', handleMouseLeave);
+      if (handlersRef.current.mouseEnter) {
+        map.off('mouseenter', 'checkpoints', handlersRef.current.mouseEnter);
+      }
+      if (handlersRef.current.mouseLeave) {
+        map.off('mouseleave', 'checkpoints', handlersRef.current.mouseLeave);
+      }
     };
-  }, [mapLoaded, checkpointFeatures]);
+  }, [mapLoaded, checkpointFeatures, handleMouseEnter, handleMouseLeave]);
 
   useEffect(() => {
     const map = mapRef.current;

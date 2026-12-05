@@ -78,6 +78,22 @@ export interface HeatmapPoint {
   }>;
 }
 
+export interface CorridorPoint {
+  lat: number;
+  lon: number;
+  risk: (number | null)[];
+}
+
+export interface Corridor {
+  points: CorridorPoint[];
+  bounds: {
+    min_lat: number;
+    max_lat: number;
+    min_lon: number;
+    max_lon: number;
+  } | null;
+}
+
 export interface ApiResponse {
   origin: { text: string; coords: [number, number] };
   destination: { text: string; coords: [number, number] };
@@ -87,16 +103,7 @@ export interface ApiResponse {
   routes: Route[];
   alternatives_info: AlternativesInfo;
   recommendation: Recommendation;
-  heatmap: {
-    departure: string;
-    points: HeatmapPoint[];
-    bounds: {
-      min_lat: number;
-      max_lat: number;
-      min_lon: number;
-      max_lon: number;
-    } | null;
-  };
+  corridor: Corridor;
 }
 
 export interface FormData {
