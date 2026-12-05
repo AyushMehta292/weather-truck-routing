@@ -59,15 +59,17 @@ def recommend_route(summaries: list[dict]) -> dict:
     """
     Pick the best route using strict sort key ordering:
     1. has_no_travel (bool) - routes with any NoTravel miles rank last
-    2. severe_miles
-    3. high_miles
-    4. avg_risk
-    5. duration_hours
+    2. no_travel_miles (when comparing NoTravel routes)
+    3. severe_miles
+    4. high_miles
+    5. avg_risk
+    6. duration_hours
     """
     def sort_key(s):
         has_no_travel = s["miles_by_risk"]["NoTravel"] > 0
         return (
             has_no_travel,
+            s["miles_by_risk"]["NoTravel"],
             s["miles_by_risk"]["Severe"],
             s["miles_by_risk"]["High"],
             s["avg_risk"],

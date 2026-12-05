@@ -207,3 +207,25 @@ class TestRecommendation:
         result = recommend_route(summaries)
         # route 1 has 19 severe vs 20, so it wins despite 80 high miles
         assert result["recommended_index"] == 1
+    
+    def test_no_travel_routes_sorted_by_no_travel_miles(self):
+        # when all routes have NoTravel, prefer the one with fewer NT miles
+        summaries = [
+            {
+                "route_index": 0,
+                "miles_by_risk": {"Low": 70, "Moderate": 0, "High": 0, "Severe": 10, "NoTravel": 20},
+                "avg_risk": 1.0,
+                "duration_hours": 2.0
+            },
+            {
+                "route_index": 1,
+                "miles_by_risk": {"Low": 85, "Moderate": 0, "High": 0, "Severe": 0, "NoTravel": 15},
+                "avg_risk": 0.6,
+                "duration_hours": 2.0
+            }
+        ]
+        
+        result = recommend_route(summaries)
+        # route 1 has fewer NoTravel miles (15 vs 20), so it should win
+        assert result["recommended_index"] == 1
+        assert result["has_no_travel_warning"] == True
