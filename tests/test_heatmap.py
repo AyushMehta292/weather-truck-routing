@@ -192,3 +192,45 @@ class TestExtractWeatherAtTime:
         
         assert result_early["wind_mph"] is None
         assert result_late["wind_mph"] is None
+
+
+class TestForecastWindow:
+    def test_departure_40h_out_covers_full_heatmap(self):
+        departure = datetime(2026, 12, 7, 2, 0, 0, tzinfo=timezone.utc)
+        
+        times = []
+        base = datetime(2026, 12, 5, 10, 0, 0, tzinfo=timezone.utc)
+        for h in range(100):
+            t = base + timedelta(hours=h)
+            times.append(t.strftime("%Y-%m-%dT%H:00"))
+        
+        checkpoints = [
+            {"distance_miles": 0, "eta": departure},
+            {"distance_miles": 50, "eta": departure + timedelta(hours=1)}
+        ]
+        raw_weather = [
+            {
+                "hourly": {
+                    "time": times,
+                    "wind_gusts_10m": [15.0] * len(times),
+                    "rain": [0.0] * len(times),
+                    "showers": [0.0] * len(times),
+                    "snowfall": [0.0] * len(times)
+                }
+            },
+            {
+                "hourly": {
+                    "time": times,
+                    "wind_gusts_10m": [15.0] * len(times),
+                    "rain": [0.0] * len(times),
+                    "showers": [0.0] * len(times),
+                    "snowfall": [0.0] * len(times)
+                }
+            }
+        ]
+        
+        grid = build_checkpoint_heatmap_grid(checkpoints, raw_weather, departure, 20000)
+        
+        for cp_row in grid:
+            for cell in cp_row:
+                assert cell is not None, "Expected no null cells for 40h departure with adequate forecast"

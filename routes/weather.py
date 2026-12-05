@@ -1,6 +1,8 @@
 import requests
 import hashlib
 import json
+import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -8,6 +10,8 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
 _weather_cache: dict[str, tuple[datetime, dict]] = {}
 CACHE_TTL_MINUTES = 15
+
+logger = logging.getLogger(__name__)
 
 
 def _cache_key(lats: str, lons: str, params_hash: str) -> str:
@@ -38,15 +42,19 @@ def fetch_weather_for_checkpoints(checkpoints: list[dict], departure: datetime) 
     if not checkpoints:
         return [], []
     
+    now_utc = datetime.now(timezone.utc)
+    departure_utc = departure.astimezone(timezone.utc) if departure.tzinfo else departure.replace(tzinfo=timezone.utc)
+    
     max_eta_hours = 0
     for cp in checkpoints:
         if isinstance(cp.get("eta"), datetime):
-            eta_hours = (cp["eta"] - departure).total_seconds() / 3600
+            eta_hours = (cp["eta"] - departure_utc).total_seconds() / 3600
             if eta_hours > max_eta_hours:
                 max_eta_hours = eta_hours
     
-    forecast_hours = int(48 + max_eta_hours + 2)
-    forecast_hours = min(forecast_hours, 168)
+    lead_hours = max(0, (departure_utc - now_utc).total_seconds() / 3600)
+    forecast_hours = int(lead_hours + 48 + max_eta_hours + 2)
+    forecast_hours = min(forecast_hours, 384)
     
     batch_size = 50
     all_weather = []
@@ -83,9 +91,23 @@ def _fetch_batch(checkpoints: list[dict], forecast_hours: int = 168) -> list[dic
     if cached:
         return cached if isinstance(cached, list) else [cached]
     
-    resp = requests.get(OPEN_METEO_URL, params=params, timeout=30)
-    resp.raise_for_status()
-    data = resp.json()
+    for attempt in range(2):
+        try:
+            resp = requests.get(OPEN_METEO_URL, params=params, timeout=30)
+            if resp.status_code == 429:
+                if attempt == 0:
+                    logger.warning("Open-Meteo rate limit hit, retrying after 2s")
+                    time.sleep(2)
+                    continue
+            resp.raise_for_status()
+            data = resp.json()
+            break
+        except requests.exceptions.RequestException as e:
+            logger.error("Open-Meteo request failed: %s", e)
+            if attempt == 0:
+                time.sleep(1)
+                continue
+            raise
     
     _set_cached(cache_key, data)
     
@@ -209,6 +231,7 @@ def build_corridor_heatmap(routes: list[dict], departure: datetime, load_lb: flo
     """
     from .risk import classify_checkpoint_risk
     
+    now_utc = datetime.now(timezone.utc)
     departure_utc = departure.astimezone(timezone.utc) if departure.tzinfo else departure.replace(tzinfo=timezone.utc)
     
     corridor_points = []
@@ -223,7 +246,7 @@ def build_corridor_heatmap(routes: list[dict], departure: datetime, load_lb: flo
         if total_dist == 0:
             continue
         
-        sample_interval = 40000
+        sample_interval = 25000
         num_samples = max(2, int(total_dist / sample_interval))
         
         for i in range(num_samples + 1):
@@ -231,7 +254,8 @@ def build_corridor_heatmap(routes: list[dict], departure: datetime, load_lb: flo
             idx = int(frac * (len(geometry) - 1))
             lat, lon = geometry[idx]
             
-            offsets = [(0, 0), (0.15, 0), (-0.15, 0), (0, 0.15), (0, -0.15)]
+            offsets = [(0, 0), (0.12, 0), (-0.12, 0), (0, 0.12), (0, -0.12),
+                       (0.08, 0.08), (-0.08, 0.08), (0.08, -0.08), (-0.08, -0.08)]
             for lat_off, lon_off in offsets:
                 plat = round(lat + lat_off, 4)
                 plon = round(lon + lon_off, 4)
@@ -240,14 +264,18 @@ def build_corridor_heatmap(routes: list[dict], departure: datetime, load_lb: flo
                     seen_coords.add(coord_key)
                     corridor_points.append({"lat": plat, "lon": plon})
     
-    if len(corridor_points) > 100:
-        step = len(corridor_points) // 100
-        corridor_points = corridor_points[::step][:100]
+    if len(corridor_points) > 150:
+        step = len(corridor_points) // 150
+        corridor_points = corridor_points[::step][:150]
     
     if not corridor_points:
         return {"points": [], "bounds": None}
     
-    weather_data = _fetch_batch(corridor_points, forecast_hours=168)
+    lead_hours = max(0, (departure_utc - now_utc).total_seconds() / 3600)
+    forecast_hours = int(lead_hours + 50)
+    forecast_hours = min(forecast_hours, 384)
+    
+    weather_data = _fetch_batch(corridor_points, forecast_hours=forecast_hours)
     
     result_points = []
     for i, point in enumerate(corridor_points):
