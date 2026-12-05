@@ -9,8 +9,11 @@ import './RouteMap.css';
 interface Props {
   data: ApiResponse | null;
   selectedRoute: number;
+  hourOffset: number;
   onSelectRoute: (index: number) => void;
 }
+
+const RISK_NAMES = ['Low', 'Moderate', 'High', 'Severe', 'NoTravel'];
 
 function getRiskFactor(checkpoint: Checkpoint): string {
   const { weather, risk } = checkpoint;
@@ -33,13 +36,12 @@ function getRiskFactor(checkpoint: Checkpoint): string {
   return factors.join(', ') || `Overall: ${risk.risk_name}`;
 }
 
-export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) {
+export default function RouteMap({ data, selectedRoute, hourOffset, onSelectRoute }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
 
-  // convert routes to GeoJSON
   const routeFeatures = useMemo(() => {
     if (!data) return null;
 
@@ -57,34 +59,37 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
     }));
   }, [data, selectedRoute]);
 
-  // convert checkpoints to GeoJSON
   const checkpointFeatures = useMemo(() => {
     if (!data) return null;
 
     const route = data.routes.find((r) => r.index === selectedRoute);
     if (!route) return null;
 
-    return route.checkpoints.map((cp, i) => ({
-      type: 'Feature' as const,
-      properties: {
-        id: `${selectedRoute}-${i}`,
-        riskName: cp.risk.risk_name,
-        riskLevel: cp.risk.overall_risk,
-        eta: cp.eta,
-        distance: cp.distance_miles,
-        wind: cp.weather.wind_mph,
-        rain: cp.weather.rain_in_hr,
-        snow: cp.weather.snow_in_hr,
-        riskFactor: getRiskFactor(cp),
-      },
-      geometry: {
-        type: 'Point' as const,
-        coordinates: [cp.lon, cp.lat],
-      },
-    }));
-  }, [data, selectedRoute]);
+    return route.checkpoints.map((cp, i) => {
+      const riskLevel = route.heatmap_grid?.[i]?.[hourOffset] ?? cp.risk.overall_risk;
+      const riskName = RISK_NAMES[riskLevel] || 'Low';
+      
+      return {
+        type: 'Feature' as const,
+        properties: {
+          id: `${selectedRoute}-${i}`,
+          riskName,
+          riskLevel,
+          eta: cp.eta,
+          distance: cp.distance_miles,
+          wind: cp.weather.wind_mph,
+          rain: cp.weather.rain_in_hr,
+          snow: cp.weather.snow_in_hr,
+          riskFactor: hourOffset === 0 ? getRiskFactor(cp) : `Risk at +${hourOffset}h`,
+        },
+        geometry: {
+          type: 'Point' as const,
+          coordinates: [cp.lon, cp.lat],
+        },
+      };
+    });
+  }, [data, selectedRoute, hourOffset]);
 
-  // init map
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -125,12 +130,10 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
     };
   }, []);
 
-  // update route layers when map is loaded and data changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || !routeFeatures) return;
 
-    // remove old layers/sources
     ['routes-bg', 'routes-line', 'routes-selected'].forEach((id) => {
       if (map.getLayer(id)) map.removeLayer(id);
     });
@@ -143,7 +146,6 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
 
     map.addSource('routes', { type: 'geojson', data: geojson });
 
-    // background stroke for non-selected routes
     map.addLayer({
       id: 'routes-bg',
       type: 'line',
@@ -157,7 +159,6 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
       filter: ['!=', ['get', 'isSelected'], true],
     });
 
-    // non-selected routes colored line
     map.addLayer({
       id: 'routes-line',
       type: 'line',
@@ -176,7 +177,6 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
       filter: ['!=', ['get', 'isSelected'], true],
     });
 
-    // selected route on top with highlight
     map.addLayer({
       id: 'routes-selected',
       type: 'line',
@@ -195,7 +195,6 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
     });
   }, [mapLoaded, routeFeatures]);
 
-  // route click handler
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
@@ -216,21 +215,29 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
     };
   }, [mapLoaded, onSelectRoute]);
 
-  // update checkpoint layer
+  // update checkpoints - use setData for smooth updates without remounting
   useEffect(() => {
     const map = mapRef.current;
     const popup = popupRef.current;
     if (!map || !mapLoaded || !popup) return;
 
-    if (map.getLayer('checkpoints')) map.removeLayer('checkpoints');
-    if (map.getSource('checkpoints')) map.removeSource('checkpoints');
-
-    if (!checkpointFeatures) return;
+    const source = map.getSource('checkpoints') as maplibregl.GeoJSONSource | undefined;
+    
+    if (!checkpointFeatures) {
+      if (map.getLayer('checkpoints')) map.removeLayer('checkpoints');
+      if (source) map.removeSource('checkpoints');
+      return;
+    }
 
     const geojson: FeatureCollection = {
       type: 'FeatureCollection',
       features: checkpointFeatures,
     };
+
+    if (source) {
+      source.setData(geojson);
+      return;
+    }
 
     map.addSource('checkpoints', { type: 'geojson', data: geojson });
 
@@ -293,7 +300,6 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
     };
   }, [mapLoaded, checkpointFeatures]);
 
-  // fit bounds when data changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || !data) return;
@@ -315,7 +321,6 @@ export default function RouteMap({ data, selectedRoute, onSelectRoute }: Props) 
     map.fitBounds(bounds, { padding: 60, maxZoom: 9 });
   }, [mapLoaded, data]);
 
-  // fit to selected route when it changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || !data) return;

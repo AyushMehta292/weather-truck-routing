@@ -49,6 +49,7 @@ export interface Route {
   summary: RouteSummary;
   checkpoints: Checkpoint[];
   geometry: [number, number][];
+  heatmap_grid: number[][];
 }
 
 export interface AlternativesInfo {

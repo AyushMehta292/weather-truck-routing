@@ -94,3 +94,13 @@
 .heatmap-section {
   background: #f9fafb;
 }
+
+.offset-badge {
+  font-size: 11px;
+  padding: 2px 6px;
+  background: #3b82f6;
+  color: white;
+  border-radius: 4px;
+  margin-left: 6px;
+  font-weight: 400;
+}

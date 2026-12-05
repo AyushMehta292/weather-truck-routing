@@ -1,17 +1,62 @@
+import { useMemo } from 'react';
 import type { RouteSummary } from '../types';
-import { formatDuration, RISK_COLORS } from '../utils';
+import { formatDuration, RISK_COLORS, RISK_ORDER } from '../utils';
 import RiskBar from './RiskBar';
 import './RouteSummaryCard.css';
 
 interface Props {
   summary: RouteSummary;
+  heatmapGrid?: number[][];
+  hourOffset: number;
   isRecommended: boolean;
   isSelected: boolean;
   onClick: () => void;
 }
 
-export default function RouteSummaryCard({ summary, isRecommended, isSelected, onClick }: Props) {
-  const hasNoTravel = summary.miles_by_risk.NoTravel > 0;
+const RISK_NAMES = ['Low', 'Moderate', 'High', 'Severe', 'NoTravel'];
+
+export default function RouteSummaryCard({
+  summary,
+  heatmapGrid,
+  hourOffset,
+  isRecommended,
+  isSelected,
+  onClick,
+}: Props) {
+  // compute shifted risk stats when hourOffset > 0
+  const shiftedStats = useMemo(() => {
+    if (hourOffset === 0 || !heatmapGrid) return null;
+    
+    const milesByRisk: Record<string, number> = {};
+    RISK_ORDER.forEach((r) => (milesByRisk[r] = 0));
+    
+    let worstRisk = 0;
+    const totalCheckpoints = heatmapGrid.length;
+    const milesPerCheckpoint = summary.distance_miles / Math.max(1, totalCheckpoints - 1);
+    
+    for (let i = 0; i < heatmapGrid.length; i++) {
+      const riskLevel = heatmapGrid[i][hourOffset] ?? 0;
+      const riskName = RISK_NAMES[riskLevel];
+      if (riskLevel > worstRisk) worstRisk = riskLevel;
+      
+      // attribute miles (simplified: each checkpoint gets roughly equal share)
+      let segmentMiles = milesPerCheckpoint;
+      if (i === 0 || i === totalCheckpoints - 1) segmentMiles /= 2;
+      milesByRisk[riskName] = (milesByRisk[riskName] || 0) + segmentMiles;
+    }
+    
+    return {
+      milesByRisk,
+      worstRisk: RISK_NAMES[worstRisk],
+    };
+  }, [heatmapGrid, hourOffset, summary.distance_miles]);
+
+  const displayStats = shiftedStats || {
+    milesByRisk: summary.miles_by_risk,
+    worstRisk: summary.worst_risk,
+  };
+
+  const hasNoTravel = displayStats.milesByRisk.NoTravel > 0;
 
   return (
     <div
@@ -23,7 +68,7 @@ export default function RouteSummaryCard({ summary, isRecommended, isSelected, o
           Route {summary.route_index + 1}
           {summary.is_detour && <span className="detour-badge">detour</span>}
         </span>
-        {isRecommended && <span className="rec-badge">Recommended</span>}
+        {isRecommended && hourOffset === 0 && <span className="rec-badge">Recommended</span>}
         {hasNoTravel && <span className="no-travel-badge">No Travel</span>}
       </div>
 
@@ -37,17 +82,17 @@ export default function RouteSummaryCard({ summary, isRecommended, isSelected, o
           <span className="stat-label">duration</span>
         </div>
         <div className="stat">
-          <span className="stat-value" style={{ color: RISK_COLORS[summary.worst_risk] }}>
-            {summary.worst_risk}
+          <span className="stat-value" style={{ color: RISK_COLORS[displayStats.worstRisk] }}>
+            {displayStats.worstRisk}
           </span>
           <span className="stat-label">worst</span>
         </div>
       </div>
 
-      <RiskBar milesByRisk={summary.miles_by_risk} totalMiles={summary.distance_miles} />
+      <RiskBar milesByRisk={displayStats.milesByRisk} totalMiles={summary.distance_miles} />
 
       <div className="risk-breakdown">
-        {Object.entries(summary.miles_by_risk)
+        {Object.entries(displayStats.milesByRisk)
           .filter(([_, miles]) => miles > 0)
           .map(([level, miles]) => (
             <span key={level} className="risk-item" style={{ color: RISK_COLORS[level] }}>
