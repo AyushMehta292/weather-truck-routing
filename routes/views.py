@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime, timedelta, timezone
 
 from django.http import JsonResponse
@@ -22,6 +23,9 @@ def calculate_routes(request):
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     
+    if not isinstance(data, dict):
+        return JsonResponse({"error": "JSON object required"}, status=400)
+    
     origin_text = data.get("origin")
     dest_text = data.get("destination")
     departure_str = data.get("departure")
@@ -38,6 +42,9 @@ def calculate_routes(request):
         load_lb = float(load_lb_raw)
     except (TypeError, ValueError):
         return JsonResponse({"error": "load_lb must be a number"}, status=400)
+    
+    if not math.isfinite(load_lb):
+        return JsonResponse({"error": "load_lb must be a finite number"}, status=400)
     
     if load_lb < 0 or load_lb > 200000:
         return JsonResponse({"error": "load_lb must be between 0 and 200000"}, status=400)

@@ -43,7 +43,7 @@ class TestSampleCheckpoints:
             "geometry": [(40.0, -100.0), (40.5, -100.0)],
             "steps": []
         }
-        departure = datetime(2024, 1, 15, 8, 0, 0)
+        departure = datetime(2026, 1, 15, 8, 0, 0)
         
         checkpoints = sample_checkpoints(route, 25, departure)
         
@@ -59,7 +59,7 @@ class TestSampleCheckpoints:
             "geometry": [(40.0, -100.0), (41.0, -100.0)],
             "steps": []
         }
-        departure = datetime(2024, 1, 15, 8, 0, 0)
+        departure = datetime(2026, 1, 15, 8, 0, 0)
         
         checkpoints = sample_checkpoints(route, 25, departure)
         
@@ -77,7 +77,7 @@ class TestSampleCheckpoints:
             "geometry": [(40.0, -100.0), (41.0, -100.0)],
             "steps": []
         }
-        departure = datetime(2024, 1, 15, 8, 0, 0)
+        departure = datetime(2026, 1, 15, 8, 0, 0)
         
         checkpoints = sample_checkpoints(route, 25, departure)
         

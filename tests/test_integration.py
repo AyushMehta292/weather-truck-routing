@@ -99,6 +99,39 @@ class TestRoutesEndpoint:
         assert "48 hours" in resp.json()["error"]
 
 
+    def test_null_body(self, client):
+        resp = client.post(
+            "/api/routes/",
+            data="null",
+            content_type="application/json"
+        )
+        assert resp.status_code == 400
+        assert "object required" in resp.json()["error"]
+    
+    def test_array_body(self, client):
+        resp = client.post(
+            "/api/routes/",
+            data="[1]",
+            content_type="application/json"
+        )
+        assert resp.status_code == 400
+        assert "object required" in resp.json()["error"]
+    
+    def test_non_finite_load(self, client):
+        resp = client.post(
+            "/api/routes/",
+            data=json.dumps({
+                "origin": "Chicago",
+                "destination": "Denver",
+                "departure": future_departure(),
+                "load_lb": float('inf')
+            }),
+            content_type="application/json"
+        )
+        assert resp.status_code == 400
+        assert "finite" in resp.json()["error"]
+
+
 class TestHealthEndpoint:
     def test_health_ok(self, client):
         resp = client.get("/api/health/")

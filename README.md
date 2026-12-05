@@ -114,7 +114,7 @@ Weather responses are cached in memory for 15 minutes. The cache is bounded to 1
 ## Design notes
 
 - **React + TypeScript + Vite** for the frontend, deployed as static assets
-- **Django REST** for the backend API, deployed as a serverless function on Vercel
+- **Django (JsonResponse views)** for the backend API, deployed as a serverless function on Vercel
 - **MapLibre GL** for map rendering (open-source alternative to Mapbox)
 - **Corridor heatmap** shows risk across a wider area, not just along the route line
 - Risk colors follow a traffic-light pattern (green/yellow/orange/red/purple)

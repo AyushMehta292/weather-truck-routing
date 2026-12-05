@@ -7,16 +7,16 @@ from routes.risk import RISK_LOW, RISK_MODERATE
 class TestHeatmapGrid:
     def test_grid_shape(self):
         checkpoints = [
-            {"distance_miles": 0, "eta": datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)},
-            {"distance_miles": 50, "eta": datetime(2025, 6, 15, 9, 0, 0, tzinfo=timezone.utc)},
-            {"distance_miles": 100, "eta": datetime(2025, 6, 15, 10, 0, 0, tzinfo=timezone.utc)}
+            {"distance_miles": 0, "eta": datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)},
+            {"distance_miles": 50, "eta": datetime(2026, 6, 15, 9, 0, 0, tzinfo=timezone.utc)},
+            {"distance_miles": 100, "eta": datetime(2026, 6, 15, 10, 0, 0, tzinfo=timezone.utc)}
         ]
         raw_weather = [
             {"hourly": {"time": [], "wind_gusts_10m": [], "rain": [], "showers": [], "snowfall": []}},
             {"hourly": {"time": [], "wind_gusts_10m": [], "rain": [], "showers": [], "snowfall": []}},
             {"hourly": {"time": [], "wind_gusts_10m": [], "rain": [], "showers": [], "snowfall": []}}
         ]
-        departure = datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
+        departure = datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
         
         grid = build_checkpoint_heatmap_grid(checkpoints, raw_weather, departure, 20000)
         
@@ -25,10 +25,10 @@ class TestHeatmapGrid:
             assert len(row) == 48
     
     def test_offset_zero_matches_checkpoint_risk(self):
-        departure = datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
-        times = [f"2025-06-15T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-16T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-17T{h:02d}:00" for h in range(24)]
+        departure = datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
+        times = [f"2026-06-15T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-16T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-17T{h:02d}:00" for h in range(24)]
         
         checkpoints = [{"distance_miles": 0, "eta": departure}]
         raw_weather = [{
@@ -46,10 +46,10 @@ class TestHeatmapGrid:
         assert grid[0][0] == RISK_MODERATE
     
     def test_varying_conditions_across_hours(self):
-        departure = datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
-        times = [f"2025-06-15T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-16T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-17T{h:02d}:00" for h in range(24)]
+        departure = datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
+        times = [f"2026-06-15T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-16T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-17T{h:02d}:00" for h in range(24)]
         
         wind_values = [10] * 72
         wind_values[8] = 30
@@ -72,12 +72,12 @@ class TestHeatmapGrid:
         assert grid[0][12] == RISK_LOW
     
     def test_eta_offset_uses_actual_eta(self):
-        departure = datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
-        eta_2h = datetime(2025, 6, 15, 10, 0, 0, tzinfo=timezone.utc)
+        departure = datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
+        eta_2h = datetime(2026, 6, 15, 10, 0, 0, tzinfo=timezone.utc)
         
-        times = [f"2025-06-15T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-16T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-17T{h:02d}:00" for h in range(24)]
+        times = [f"2026-06-15T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-16T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-17T{h:02d}:00" for h in range(24)]
         
         wind_values = [10] * 72
         wind_values[10] = 30
@@ -98,8 +98,8 @@ class TestHeatmapGrid:
         assert grid[0][0] == RISK_MODERATE
     
     def test_outside_forecast_returns_none(self):
-        departure = datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
-        times = [f"2025-06-15T{h:02d}:00" for h in range(8, 24)]
+        departure = datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
+        times = [f"2026-06-15T{h:02d}:00" for h in range(8, 24)]
         
         checkpoints = [{"distance_miles": 0, "eta": departure}]
         raw_weather = [{
@@ -120,9 +120,9 @@ class TestHeatmapGrid:
 
 class TestExtractWeatherAtTime:
     def test_basic_extraction(self):
-        target = datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
-        times = [f"2025-06-15T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-16T{h:02d}:00" for h in range(24)]
+        target = datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
+        times = [f"2026-06-15T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-16T{h:02d}:00" for h in range(24)]
         
         weather_data = {
             "hourly": {
@@ -141,8 +141,8 @@ class TestExtractWeatherAtTime:
         assert result["snow_in_hr"] == 0
     
     def test_different_offsets_same_instant(self):
-        times = [f"2025-06-15T{h:02d}:00" for h in range(24)]
-        times += [f"2025-06-16T{h:02d}:00" for h in range(24)]
+        times = [f"2026-06-15T{h:02d}:00" for h in range(24)]
+        times += [f"2026-06-16T{h:02d}:00" for h in range(24)]
         
         wind_values = list(range(len(times)))
         
@@ -156,7 +156,7 @@ class TestExtractWeatherAtTime:
             }
         }
         
-        utc_time = datetime(2025, 6, 15, 14, 0, 0, tzinfo=timezone.utc)
+        utc_time = datetime(2026, 6, 15, 14, 0, 0, tzinfo=timezone.utc)
         chicago_tz = timezone(timedelta(hours=-6))
         india_tz = timezone(timedelta(hours=5, minutes=30))
         
@@ -172,7 +172,7 @@ class TestExtractWeatherAtTime:
         assert result_utc["wind_mph"] == 14
     
     def test_outside_window_returns_none(self):
-        times = [f"2025-06-15T{h:02d}:00" for h in range(12, 24)]
+        times = [f"2026-06-15T{h:02d}:00" for h in range(12, 24)]
         
         weather_data = {
             "hourly": {
@@ -184,8 +184,8 @@ class TestExtractWeatherAtTime:
             }
         }
         
-        early = datetime(2025, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
-        late = datetime(2025, 6, 16, 12, 0, 0, tzinfo=timezone.utc)
+        early = datetime(2026, 6, 15, 8, 0, 0, tzinfo=timezone.utc)
+        late = datetime(2026, 6, 16, 12, 0, 0, tzinfo=timezone.utc)
         
         result_early = _extract_weather_at_time(weather_data, early)
         result_late = _extract_weather_at_time(weather_data, late)

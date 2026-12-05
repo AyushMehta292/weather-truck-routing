@@ -66,18 +66,6 @@ export interface Recommendation {
   all_summaries: RouteSummary[];
 }
 
-export interface HeatmapPoint {
-  lat: number;
-  lon: number;
-  hourly: Array<{
-    hour: number;
-    time: string;
-    wind_mph: number;
-    rain_in_hr: number;
-    snow_in_hr: number;
-  }>;
-}
-
 export interface CorridorPoint {
   lat: number;
   lon: number;
